@@ -5,12 +5,28 @@
         <div class="card">
             <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div>
-                    <h6 class="mb-0">Data Master Mahasiswa Resmi (Acuan Data Matching)</h6>
-                    <small class="text-muted">Mahasiswa wajib memiliki NIM, Nama, dan Nomor HP yang cocok dengan data di tabel ini untuk mendapatkan ID Card.</small>
+                    <h6 class="mb-0">Data Master Mahasiswa Resmi (Peserta Per Kegiatan)</h6>
+                    <small class="text-muted">
+                        Peserta kegiatan, pencocokan ID Card, absensi, laporan &amp; sertifikat mengikuti data master kegiatan terpilih.
+                    </small>
+                    <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                        <form method="GET" action="{{ route('master-students.index') }}" class="d-flex align-items-center gap-2">
+                            <label class="text-xs text-muted mb-0 text-nowrap">Kegiatan:</label>
+                            <select name="activity_id" class="form-select form-select-sm" style="min-width: 220px;" onchange="this.form.submit()">
+                                @foreach ($activities as $act)
+                                    <option value="{{ $act->id }}" {{ $selectedActivity?->id === $act->id ? 'selected' : '' }}>
+                                        {{ $act->name }} {{ $act->is_active ? '(Aktif)' : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </form>
+                        <span class="badge bg-gradient-primary">{{ $masters->count() }} Peserta Terdaftar</span>
+                    </div>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
                     <form action="{{ route('master-students.rematch-all') }}" method="POST" class="d-inline">
                         @csrf
+                        <input type="hidden" name="activity_id" value="{{ $selectedActivity?->id }}">
                         <button type="submit" class="btn btn-info btn-sm mb-0">
                             <i class="fa fa-sync me-1"></i> Cocokkan Ulang Semua Mahasiswa
                         </button>
@@ -19,9 +35,10 @@
                         <i class="fa fa-file-import me-1"></i> Import CSV / Excel
                     </button>
                     <form action="{{ route('master-students.destroy-all') }}" method="POST" class="d-inline"
-                        onsubmit="return confirm('Yakin ingin menghapus SELURUH data master mahasiswa? Status verifikasi akun mahasiswa akan direset menjadi Belum Cocok.');">
+                        onsubmit="return confirm('Yakin ingin menghapus SELURUH data master pada kegiatan {{ $selectedActivity?->name ?? 'ini' }}?');">
                         @csrf
                         @method('DELETE')
+                        <input type="hidden" name="activity_id" value="{{ $selectedActivity?->id }}">
                         <button type="submit" class="btn btn-danger btn-sm mb-0" {{ $masters->isEmpty() ? 'disabled' : '' }}>
                             <i class="fa fa-trash-alt me-1"></i> Hapus Keseluruhan
                         </button>
@@ -123,7 +140,11 @@
                 </div>
                 <form action="{{ route('master-students.import') }}" method="POST" enctype="multipart/form-data">
                     @csrf
+                    <input type="hidden" name="activity_id" value="{{ $selectedActivity?->id }}">
                     <div class="modal-body">
+                        <div class="alert alert-info text-white text-xs py-2 mb-3">
+                            Data akan diimpor ke kegiatan: <strong>{{ $selectedActivity?->name ?? '-' }}</strong>
+                        </div>
                         <div class="alert alert-light text-xs mb-3">
                             <strong>Ketentuan File Import:</strong>
                             <ul class="mb-1 ps-3">
@@ -163,6 +184,7 @@
                 </div>
                 <form action="{{ route('master-students.store') }}" method="POST">
                     @csrf
+                    <input type="hidden" name="activity_id" value="{{ $selectedActivity?->id }}">
                     <div class="modal-body">
                         <div class="row">
                             <div class="col-md-4 mb-3">
@@ -230,6 +252,7 @@
                 <form id="editMasterForm" method="POST">
                     @csrf
                     @method('PUT')
+                    <input type="hidden" name="activity_id" value="{{ $selectedActivity?->id }}">
                     <div class="modal-body">
                         <div class="row">
                             <div class="col-md-4 mb-3">

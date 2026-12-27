@@ -119,6 +119,15 @@ class AttendanceController extends Controller
             ]);
         }
 
+        // Pastikan mahasiswa terdaftar pada data master kegiatan aktif
+        if (! $student->isRegisteredForActivity($activeActivity)) {
+            return redirect()->route('registrasi.index')->with('swal', [
+                'title' => 'Tidak Terdaftar di Kegiatan!',
+                'text' => "Peserta {$nim} tidak terdaftar pada data master kegiatan {$activeActivity->name}.",
+                'icon' => 'error',
+            ]);
+        }
+
         // Petugas hanya bisa mengabsen peserta yang terdaftar di ruangannya
         if ($user->isPetugas()) {
             if (! $user->room_id || $student->room_id !== $user->room_id) {

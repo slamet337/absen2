@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class MasterStudent extends Model
 {
     protected $fillable = [
+        'activity_id',
         'nim',
         'name',
         'phone',
@@ -23,6 +25,16 @@ class MasterStudent extends Model
         return [
             'scheduled_date' => 'date',
         ];
+    }
+
+    public function scopeForActivity(Builder $query, ?int $activityId): Builder
+    {
+        return $activityId ? $query->where('activity_id', $activityId) : $query;
+    }
+
+    public function activity(): BelongsTo
+    {
+        return $this->belongsTo(Activity::class);
     }
 
     public function faculty(): BelongsTo

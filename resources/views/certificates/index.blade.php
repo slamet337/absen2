@@ -79,15 +79,23 @@
                         <h6 class="mb-0">Kelayakan &amp; Penerbitan Sertifikat Peserta</h6>
                         <small class="text-muted">Hanya peserta dengan kehadiran <strong>HADIR lengkap</strong> di semua sesi yang berhak mencetak sertifikat.</small>
                     </div>
-                    <form method="GET" action="{{ route('sertifikat.index') }}" class="d-flex gap-2">
-                        <select name="activity_id" class="form-select form-select-sm" onchange="this.form.submit()">
-                            @foreach ($activities as $act)
-                                <option value="{{ $act->id }}" {{ $selectedActivity?->id === $act->id ? 'selected' : '' }}>
-                                    {{ $act->name }} {{ $act->is_active ? '(Aktif)' : '' }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </form>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        @if (auth()->user()->isAdmin())
+                            <a href="{{ route('sertifikat.template.index', $selectedActivity ? ['activity_id' => $selectedActivity->id] : []) }}"
+                                class="btn btn-primary btn-sm mb-0">
+                                <i class="fa fa-palette me-1"></i> Atur Template &amp; Isi
+                            </a>
+                        @endif
+                        <form method="GET" action="{{ route('sertifikat.index') }}" class="d-flex gap-2">
+                            <select name="activity_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                                @foreach ($activities as $act)
+                                    <option value="{{ $act->id }}" {{ $selectedActivity?->id === $act->id ? 'selected' : '' }}>
+                                        {{ $act->name }} {{ $act->is_active ? '(Aktif)' : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </form>
+                    </div>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">

@@ -80,6 +80,20 @@ class Student extends Model
     }
 
     /**
+     * Cek apakah mahasiswa terdaftar pada data master kegiatan tertentu.
+     */
+    public function isRegisteredForActivity(?Activity $activity): bool
+    {
+        if (! $activity) {
+            return false;
+        }
+
+        return MasterStudent::where('activity_id', $activity->id)
+            ->where('nim', strtoupper(trim((string) $this->nim)))
+            ->exists();
+    }
+
+    /**
      * Cek apakah mahasiswa berasal dari prodi/fakultas PSDKU Morowali atau PSDKU Tojo Una-Una.
      */
     public function isPsdkuStudent(): bool

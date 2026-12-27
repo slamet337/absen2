@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Activity;
 use App\Models\Certificate;
+use App\Models\CertificateTemplate;
 use App\Models\Student;
 use App\Services\CertificateService;
 use App\Services\QrCodeService;
@@ -25,19 +26,26 @@ class CertificateController extends Controller
 
         if ($user->isMahasiswa()) {
             $student = $user->student()->with(['faculty', 'studyProgram', 'room'])->firstOrFail();
+            $registeredActivityIds = \App\Models\MasterStudent::where('nim', strtoupper($student->nim))
+                ->pluck('activity_id')
+                ->filter()
+                ->all();
 
-            $items = $activities->map(function (Activity $activity) use ($student) {
-                $eligibility = $this->certificateService->checkEligibility($student, $activity);
-                $certificate = Certificate::where('student_id', $student->id)
-                    ->where('activity_id', $activity->id)
-                    ->first();
+            $items = $activities
+                ->filter(fn (Activity $activity) => in_array($activity->id, $registeredActivityIds, true))
+                ->values()
+                ->map(function (Activity $activity) use ($student) {
+                    $eligibility = $this->certificateService->checkEligibility($student, $activity);
+                    $certificate = Certificate::where('student_id', $student->id)
+                        ->where('activity_id', $activity->id)
+                        ->first();
 
-                return [
-                    'activity' => $activity,
-                    'eligibility' => $eligibility,
-                    'certificate' => $certificate,
-                ];
-            });
+                    return [
+                        'activity' => $activity,
+                        'eligibility' => $eligibility,
+                        'certificate' => $certificate,
+                    ];
+                });
 
             return view('certificates.index', [
                 'title' => 'Sertifikat Saya',
@@ -54,6 +62,12 @@ class CertificateController extends Controller
         $studentsQuery = Student::with(['faculty', 'studyProgram', 'room'])->orderBy('nim');
         if ($user->isPetugas()) {
             $studentsQuery->where('room_id', $user->room_id ?? 0);
+        }
+
+        if ($selectedActivity) {
+            $registeredNims = \App\Models\MasterStudent::where('activity_id', $selectedActivity->id)
+                ->pluck('nim');
+            $studentsQuery->whereIn('nim', $registeredNims);
         }
 
         $rows = collect();
@@ -97,6 +111,15 @@ class CertificateController extends Controller
             return redirect()->route('blocked');
         }
 
+        if (! $student->isRegisteredForActivity($activity)) {
+            return redirect()->route('sertifikat.index', $user->isMahasiswa() ? [] : ['activity_id' => $activity->id])
+                ->with('swal', [
+                    'title' => 'Tidak Terdaftar di Kegiatan!',
+                    'text' => "Peserta {$student->nim} tidak terdaftar pada data master kegiatan {$activity->name}.",
+                    'icon' => 'error',
+                ]);
+        }
+
         $eligibility = $this->certificateService->checkEligibility($student, $activity);
 
         if (! $eligibility['eligible']) {
@@ -111,16 +134,22 @@ class CertificateController extends Controller
         }
 
         $certificate = $this->certificateService->issueIfEligible($student, $activity);
+        $template = CertificateTemplate::forActivity($activity);
+        $replacements = $template->buildReplacements($student, $activity, $certificate, $eligibility);
+        $bodyHtml = $template->renderBodyHtml($replacements);
         $verifyUrl = route('sertifikat.verify', $certificate->verification_token);
         $qrCode = $this->qrCodeService->generateDataUri($verifyUrl, 160);
 
         return view('certificates.print', [
+            'template' => $template,
             'certificate' => $certificate,
             'student' => $student,
             'activity' => $activity,
             'eligibility' => $eligibility,
+            'bodyHtml' => $bodyHtml,
             'verifyUrl' => $verifyUrl,
             'qrCode' => $qrCode,
+            'isPreview' => false,
         ]);
     }
 

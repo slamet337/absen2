@@ -359,6 +359,8 @@ class QrAttendanceController extends Controller
                 $previewError = 'QR Absen sudah ditutup oleh panitia.';
             } elseif ($found->isExpired()) {
                 $previewError = 'QR Absen sudah kedaluwarsa (melebihi batas waktu menit panitia).';
+            } elseif (! $student->isRegisteredForActivity($found->activity)) {
+                $previewError = "Anda tidak terdaftar pada data master kegiatan {$found->activity?->name}.";
             } elseif (! $found->isGlobal() && (int) $found->room_id !== (int) $student->room_id) {
                 $previewError = "QR ini khusus untuk ruangan {$found->room?->code}. Ruangan Anda adalah {$student->room?->code}.";
             } else {
@@ -440,6 +442,14 @@ class QrAttendanceController extends Controller
             return redirect()->route('qr-absen.scan')->with('swal', [
                 'title' => 'Sesi Ditutup',
                 'text' => "Sesi {$qrToken->session_number} ({$qrToken->session->name}) saat ini sedang ditutup.",
+                'icon' => 'error',
+            ]);
+        }
+
+        if (! $student->isRegisteredForActivity($qrToken->activity)) {
+            return redirect()->route('qr-absen.scan')->with('swal', [
+                'title' => 'Tidak Terdaftar di Kegiatan!',
+                'text' => "Anda tidak terdaftar pada data master kegiatan {$qrToken->activity?->name}.",
                 'icon' => 'error',
             ]);
         }

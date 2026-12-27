@@ -97,6 +97,14 @@
                                 @endif
                             </div>
                             <div class="mb-3">
+                                Status Kepesertaan Kegiatan Aktif:
+                                @if ($isRegisteredForActiveActivity ?? true)
+                                    <span class="badge bg-gradient-success">Terdaftar ({{ $activeActivity?->name }})</span>
+                                @else
+                                    <span class="badge bg-gradient-danger">Tidak Terdaftar di {{ $activeActivity?->name }}</span>
+                                @endif
+                            </div>
+                            <div class="mb-3">
                                 Status Registrasi Hari Ini:
                                 @if ($hasRegisteredToday)
                                     <span class="badge bg-gradient-success">Sudah Registrasi</span>
@@ -206,10 +214,11 @@
                             @foreach ($activeSessions as $sess)
                                 @php
                                     $att = $activityAttendancesBySession->get($sess->session_number);
+                                    $isRegistered = $isRegisteredForActiveActivity ?? true;
                                     $isPkkmbSesi1Offline = $activeActivity->isPkkmb()
                                         && (int) $sess->session_number === 1
                                         && $todayMode === 'offline';
-                                    $canSelfScan = ! $att && $sess->is_open && ! $isPkkmbSesi1Offline;
+                                    $canSelfScan = $isRegistered && ! $att && $sess->is_open && ! $isPkkmbSesi1Offline;
                                 @endphp
                                 <div class="col-md-6 col-xl-3">
                                     <div class="border rounded p-3 h-100 d-flex flex-column justify-content-between {{ $canSelfScan ? 'border-primary bg-light' : '' }}">
@@ -234,6 +243,11 @@
                                                 <span class="badge bg-gradient-{{ $att->status === 'hadir' ? 'success' : 'warning' }}">
                                                     {{ strtoupper($att->status) }}
                                                 </span>
+                                            @elseif (! $isRegistered)
+                                                <span class="badge bg-gradient-danger text-wrap">Tidak Terdaftar</span>
+                                                <div class="text-xxs text-muted mt-1">
+                                                    NIM Anda belum ada di data master kegiatan ini.
+                                                </div>
                                             @elseif ($isPkkmbSesi1Offline)
                                                 <span class="badge bg-gradient-warning text-wrap">Via Petugas Ruangan</span>
                                                 <div class="text-xxs text-muted mt-1">

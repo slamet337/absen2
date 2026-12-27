@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Activity;
 use App\Models\Faculty;
 use App\Models\MasterStudent;
 use App\Models\Room;
@@ -19,13 +20,23 @@ class MasterStudentController extends Controller
 {
     public function __construct(private readonly StudentDataMatcher $matcher) {}
 
-    public function index(): View
+    public function index(Request $request): View
     {
+        $activities = Activity::orderByDesc('is_active')->orderByDesc('id')->get();
+        $selectedActivity = $request->filled('activity_id')
+            ? $activities->firstWhere('id', $request->integer('activity_id'))
+            : ($activities->firstWhere('is_active', true) ?? $activities->first());
+
+        $masters = MasterStudent::with(['activity', 'faculty', 'studyProgram', 'room.location', 'student.room.location'])
+            ->when($selectedActivity, fn ($q) => $q->where('activity_id', $selectedActivity->id))
+            ->orderBy('nim')
+            ->get();
+
         return view('admin.master_students.index', [
             'title' => 'Data Master Mahasiswa',
-            'masters' => MasterStudent::with(['faculty', 'studyProgram', 'room.location', 'student.room.location'])
-                ->orderBy('nim')
-                ->get(),
+            'activities' => $activities,
+            'selectedActivity' => $selectedActivity,
+            'masters' => $masters,
             'faculties' => Faculty::orderBy('code')->get(),
             'prodi' => StudyProgram::with('faculty')->orderBy('name')->get(),
             'rooms' => Room::with('location')->orderBy('code')->get(),
@@ -34,8 +45,18 @@ class MasterStudentController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $activityId = $request->integer('activity_id')
+            ?: Activity::active()->latest('id')->value('id')
+            ?: Activity::latest('id')->value('id');
+
         $validated = $request->validate([
-            'nim' => ['required', 'string', 'max:20', 'unique:master_students,nim'],
+            'activity_id' => ['nullable', 'exists:activities,id'],
+            'nim' => [
+                'required',
+                'string',
+                'max:20',
+                Rule::unique('master_students', 'nim')->where(fn ($q) => $q->where('activity_id', $activityId)),
+            ],
             'name' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:20'],
             'faculty_id' => ['nullable', 'exists:faculties,id'],
@@ -44,6 +65,7 @@ class MasterStudentController extends Controller
             'scheduled_date' => ['nullable', 'date'],
         ]);
 
+        $validated['activity_id'] = $activityId;
         $validated['nim'] = $this->matcher->normalizeNim($validated['nim']);
         $validated['name'] = trim($validated['name']);
         $validated['phone'] = trim($validated['phone']);
@@ -52,10 +74,10 @@ class MasterStudentController extends Controller
 
         // Cocokkan ulang otomatis bila sudah ada akun mahasiswa dengan NIM ini
         if ($student = Student::where('nim', $validated['nim'])->first()) {
-            $this->matcher->verifyAndSyncStudent($student);
+            $this->matcher->verifyAndSyncStudent($student, $activityId);
         }
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $activityId ? ['activity_id' => $activityId] : [])->with('swal', [
             'title' => 'Berhasil!',
             'text' => 'Data master mahasiswa berhasil ditambahkan.',
             'icon' => 'success',
@@ -64,8 +86,18 @@ class MasterStudentController extends Controller
 
     public function update(Request $request, MasterStudent $masterStudent): RedirectResponse
     {
+        $activityId = $request->integer('activity_id') ?: $masterStudent->activity_id;
+
         $validated = $request->validate([
-            'nim' => ['required', 'string', 'max:20', Rule::unique('master_students', 'nim')->ignore($masterStudent->id)],
+            'activity_id' => ['nullable', 'exists:activities,id'],
+            'nim' => [
+                'required',
+                'string',
+                'max:20',
+                Rule::unique('master_students', 'nim')
+                    ->where(fn ($q) => $q->where('activity_id', $activityId))
+                    ->ignore($masterStudent->id),
+            ],
             'name' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:20'],
             'faculty_id' => ['nullable', 'exists:faculties,id'],
@@ -74,6 +106,7 @@ class MasterStudentController extends Controller
             'scheduled_date' => ['nullable', 'date'],
         ]);
 
+        $validated['activity_id'] = $activityId;
         $validated['nim'] = $this->matcher->normalizeNim($validated['nim']);
         $validated['name'] = trim($validated['name']);
         $validated['phone'] = trim($validated['phone']);
@@ -81,10 +114,10 @@ class MasterStudentController extends Controller
         $masterStudent->update($validated);
 
         if ($student = Student::where('nim', $validated['nim'])->first()) {
-            $this->matcher->verifyAndSyncStudent($student);
+            $this->matcher->verifyAndSyncStudent($student, $activityId);
         }
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $activityId ? ['activity_id' => $activityId] : [])->with('swal', [
             'title' => 'Berhasil!',
             'text' => 'Data master mahasiswa berhasil diperbarui.',
             'icon' => 'success',
@@ -94,13 +127,14 @@ class MasterStudentController extends Controller
     public function destroy(MasterStudent $masterStudent): RedirectResponse
     {
         $nim = $masterStudent->nim;
+        $activityId = $masterStudent->activity_id;
         $masterStudent->delete();
 
         if ($student = Student::where('nim', $nim)->first()) {
-            $this->matcher->verifyAndSyncStudent($student);
+            $this->matcher->verifyAndSyncStudent($student, $activityId);
         }
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $activityId ? ['activity_id' => $activityId] : [])->with('swal', [
             'title' => 'Terhapus!',
             'text' => 'Data master mahasiswa berhasil dihapus.',
             'icon' => 'success',
@@ -108,39 +142,45 @@ class MasterStudentController extends Controller
     }
 
     /**
-     * Hapus keseluruhan data master mahasiswa dan reset status verifikasi akun mahasiswa.
+     * Hapus keseluruhan data master mahasiswa pada kegiatan terpilih (atau semua bila tanpa activity_id)
+     * dan reset status verifikasi akun mahasiswa.
      */
-    public function destroyAll(): RedirectResponse
+    public function destroyAll(Request $request): RedirectResponse
     {
+        $activityId = $request->integer('activity_id') ?: null;
         $deletedCount = 0;
 
-        DB::transaction(function () use (&$deletedCount) {
-            $deletedCount = MasterStudent::count();
-            MasterStudent::query()->delete();
+        DB::transaction(function () use ($activityId, &$deletedCount) {
+            $query = MasterStudent::query()->when($activityId, fn ($q) => $q->where('activity_id', $activityId));
+            $deletedCount = $query->count();
+            $query->delete();
 
-            Student::query()->update([
-                'is_verified' => false,
-                'verification_status' => Student::VERIFICATION_NOT_FOUND,
-                'verification_notes' => 'NIM tidak ditemukan pada data master resmi mahasiswa.',
-                'verified_at' => null,
-            ]);
+            if (! $activityId || (int) $activityId === (int) Activity::active()->latest('id')->value('id')) {
+                Student::query()->update([
+                    'is_verified' => false,
+                    'verification_status' => Student::VERIFICATION_NOT_FOUND,
+                    'verification_notes' => 'NIM tidak ditemukan pada data master resmi kegiatan ini.',
+                    'verified_at' => null,
+                ]);
+            }
         });
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $activityId ? ['activity_id' => $activityId] : [])->with('swal', [
             'title' => 'Semua Data Dihapus!',
             'text' => "{$deletedCount} data master mahasiswa berhasil dihapus dan status verifikasi akun mahasiswa direset.",
             'icon' => 'success',
         ]);
     }
 
-    public function rematchAll(): RedirectResponse
+    public function rematchAll(Request $request): RedirectResponse
     {
+        $activityId = $request->integer('activity_id') ?: Activity::active()->latest('id')->value('id');
         $matched = 0;
         $unmatched = 0;
 
-        Student::with('user')->chunkById(100, function ($students) use (&$matched, &$unmatched) {
+        Student::with('user')->chunkById(100, function ($students) use ($activityId, &$matched, &$unmatched) {
             foreach ($students as $student) {
-                $res = $this->matcher->verifyAndSyncStudent($student);
+                $res = $this->matcher->verifyAndSyncStudent($student, $activityId);
                 if ($res['matched']) {
                     $matched++;
                 } else {
@@ -149,7 +189,7 @@ class MasterStudentController extends Controller
             }
         });
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $activityId ? ['activity_id' => $activityId] : [])->with('swal', [
             'title' => 'Pencocokan Selesai!',
             'text' => "Cocok/Terverifikasi & ruangan tersinkron ke akun mahasiswa: {$matched}. Belum cocok: {$unmatched}.",
             'icon' => 'info',
@@ -182,11 +222,17 @@ class MasterStudentController extends Controller
     public function import(Request $request): RedirectResponse
     {
         $request->validate([
+            'activity_id' => ['nullable', 'exists:activities,id'],
             'file' => ['required', 'file', 'max:10240'],
         ], [
             'file.required' => 'Pilih file CSV untuk diimpor.',
             'file.max' => 'Ukuran file maksimal 10MB.',
         ]);
+
+        $targetActivityId = $request->integer('activity_id')
+            ?: Activity::active()->latest('id')->value('id')
+            ?: Activity::latest('id')->value('id');
+        $redirectParams = $targetActivityId ? ['activity_id' => $targetActivityId] : [];
 
         $file = $request->file('file');
         $ext = strtolower($file->getClientOriginalExtension());
@@ -235,6 +281,7 @@ class MasterStudentController extends Controller
 
         DB::transaction(function () use (
             $rows,
+            $targetActivityId,
             &$faculties,
             &$facultyNames,
             &$rooms,
@@ -333,18 +380,23 @@ class MasterStudentController extends Controller
                     $payload['scheduled_date'] = $scheduledDate;
                 }
 
-                $existing = MasterStudent::where('nim', $nim)->first();
+                $existing = MasterStudent::where('activity_id', $targetActivityId)
+                    ->where('nim', $nim)
+                    ->first();
                 if ($existing) {
                     $existing->update($payload);
                     $updated++;
                 } else {
-                    MasterStudent::create(array_merge(['nim' => $nim], $payload));
+                    MasterStudent::create(array_merge([
+                        'activity_id' => $targetActivityId,
+                        'nim' => $nim,
+                    ], $payload));
                     $created++;
                 }
 
                 // Langsung cocokkan & sinkronkan ruangan ke akun mahasiswa bila sudah terdaftar
                 if ($student = Student::with('user')->where('nim', $nim)->first()) {
-                    $res = $this->matcher->verifyAndSyncStudent($student);
+                    $res = $this->matcher->verifyAndSyncStudent($student, $targetActivityId);
                     if ($res['matched']) {
                         $syncedMatched++;
                     }
@@ -352,7 +404,7 @@ class MasterStudentController extends Controller
             }
         });
 
-        return redirect()->route('master-students.index')->with('swal', [
+        return redirect()->route('master-students.index', $redirectParams)->with('swal', [
             'title' => 'Import Data Master Selesai!',
             'text' => "Baru: {$created}, Diperbarui: {$updated}, Dilewati: {$skipped}. Akun mahasiswa langsung cocok & ruangan tersinkron: {$syncedMatched}.",
             'icon' => 'success',

@@ -98,6 +98,10 @@ class DashboardController extends Controller
                 ->keyBy('session_number');
         }
 
+        $isRegisteredForActiveActivity = ($student && $activeActivity)
+            ? $student->isRegisteredForActivity($activeActivity)
+            : false;
+
         return view('mahasiswa.dashboard', [
             'title' => 'Dashboard Mahasiswa',
             'mhs' => $totalStudents,
@@ -106,6 +110,7 @@ class DashboardController extends Controller
             'gugus' => $student?->room?->location?->name ?? $student?->room?->gugus ?? 'Tidak Tersedia',
             'hasRegisteredToday' => $hasRegisteredToday,
             'activeActivity' => $activeActivity,
+            'isRegisteredForActiveActivity' => $isRegisteredForActiveActivity,
             'activeSessions' => $activeSessions,
             'activityAttendancesBySession' => $activityAttendancesBySession,
             'isPsdkuOnlineOnly' => $isPsdkuOnlineOnly,

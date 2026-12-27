@@ -6,6 +6,7 @@ use App\Models\Activity;
 use App\Models\Attendance;
 use App\Models\AttendanceSession;
 use App\Models\Certificate;
+use App\Models\CertificateTemplate;
 use App\Models\Student;
 use Illuminate\Support\Str;
 
@@ -90,24 +91,14 @@ class CertificateService
             return $existing;
         }
 
+        $template = CertificateTemplate::forActivity($activity);
         $seq = Certificate::where('activity_id', $activity->id)->count() + 1;
-        $year = $activity->start_date?->format('Y') ?? now()->format('Y');
-        $certNumber = sprintf(
-            '%04d/KMHS-UNTAD/%s/%s',
-            $seq,
-            strtoupper(Str::limit(preg_replace('/[^A-Za-z0-9]/', '', $activity->slug), 12, '')),
-            $year
-        );
+        $certNumber = $template->formatCertificateNumber($activity, $seq);
 
         // Pastikan unik jika pernah ada penghapusan
         while (Certificate::where('certificate_number', $certNumber)->exists()) {
             $seq++;
-            $certNumber = sprintf(
-                '%04d/KMHS-UNTAD/%s/%s',
-                $seq,
-                strtoupper(Str::limit(preg_replace('/[^A-Za-z0-9]/', '', $activity->slug), 12, '')),
-                $year
-            );
+            $certNumber = $template->formatCertificateNumber($activity, $seq);
         }
 
         return Certificate::create([

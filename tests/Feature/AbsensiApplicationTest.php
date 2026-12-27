@@ -170,11 +170,12 @@ class AbsensiApplicationTest extends TestCase
 
         // Admin menambahkan ke Data Master -> otomatis re-match!
         $admin = User::where('username', 'admin')->first();
+        $activeActivityId = Activity::active()->latest('id')->value('id');
         $this->actingAs($admin)->post('/data-master', [
             'nim' => 'Z9992599999',
             'name' => 'MAHASISWA BARU',
             'phone' => '081111222233',
-        ])->assertRedirect('/data-master');
+        ])->assertRedirect(route('master-students.index', ['activity_id' => $activeActivityId]));
 
         $student->refresh();
         $this->assertTrue($student->is_verified);
@@ -938,9 +939,10 @@ class AbsensiApplicationTest extends TestCase
 
         $file = UploadedFile::fake()->createWithContent('master_untad.csv', $csvContent);
 
+        $activeActivityId = Activity::active()->latest('id')->value('id');
         $this->actingAs($admin)
             ->post(route('master-students.import'), ['file' => $file])
-            ->assertRedirect('/data-master');
+            ->assertRedirect(route('master-students.index', ['activity_id' => $activeActivityId]));
 
         // Pastikan baris baru & baris existing masuk ke master_students
         $this->assertDatabaseHas('master_students', [
@@ -1146,6 +1148,10 @@ class AbsensiApplicationTest extends TestCase
             ->assertDontSee('OFFLINE');
 
         // 4. Scan QR tanpa GPS tetap diizinkan untuk PSDKU pada PKKMB meski QR bertanda require_gps = true
+        MasterStudent::firstOrCreate(
+            ['activity_id' => $activity->id, 'nim' => $morowali->nim],
+            ['name' => $morowali->name, 'phone' => $morowali->phone, 'room_id' => $roomA->id]
+        );
         $qrOffline = AttendanceQrToken::create([
             'activity_id' => $activity->id,
             'room_id' => $roomA->id,
@@ -1206,6 +1212,12 @@ class AbsensiApplicationTest extends TestCase
             'name' => 'Mahasiswa Online QR',
             'room_id' => $roomB->id,
         ]);
+        MasterStudent::create([
+            'activity_id' => $activity->id,
+            'nim' => 'F5512588888',
+            'name' => 'Mahasiswa Online QR',
+            'room_id' => $roomB->id,
+        ]);
 
         $psdkuFaculty = Faculty::where('code', 'ZM')->first();
         $psdkuUser = User::create([
@@ -1218,6 +1230,13 @@ class AbsensiApplicationTest extends TestCase
         ]);
         $studentPsdku = Student::create([
             'user_id' => $psdkuUser->id,
+            'nim' => 'ZM101259999',
+            'name' => 'Mahasiswa PSDKU QR',
+            'faculty_id' => $psdkuFaculty->id,
+            'room_id' => $roomA->id,
+        ]);
+        MasterStudent::create([
+            'activity_id' => $activity->id,
             'nim' => 'ZM101259999',
             'name' => 'Mahasiswa PSDKU QR',
             'faculty_id' => $psdkuFaculty->id,
@@ -1437,6 +1456,12 @@ class AbsensiApplicationTest extends TestCase
             'name' => 'Offline Fresh Dashboard',
             'room_id' => $roomA->id,
         ]);
+        MasterStudent::create([
+            'activity_id' => $activity->id,
+            'nim' => 'A1112599992',
+            'name' => 'Offline Fresh Dashboard',
+            'room_id' => $roomA->id,
+        ]);
 
         $this->actingAs($freshOfflineUser)
             ->get('/dashboard')
@@ -1528,5 +1553,389 @@ class AbsensiApplicationTest extends TestCase
         $petugasCsvBody = $petugasCsv->streamedContent();
         $this->assertStringContainsString($studentInRoomA->nim, $petugasCsvBody);
         $this->assertStringNotContainsString($studentOtherRoom->nim, $petugasCsvBody);
+    }
+
+    public function test_admin_can_customize_certificate_template_and_content(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $admin = User::where('username', 'admin')->first();
+        $petugas = User::where('username', 'petugas')->first();
+        $student = Student::where('nim', 'A1112510001')->first();
+        $activity = Activity::active()->first();
+
+        // 1. Mahasiswa & Petugas tidak boleh mengatur template sertifikat
+        $this->actingAs($student->user)->get('/sertifikat/template')->assertRedirect('/blocked');
+        $this->actingAs($petugas)->get('/sertifikat/template')->assertRedirect('/blocked');
+        $this->actingAs($petugas)->put(route('sertifikat.template.update', $activity), [])->assertRedirect('/blocked');
+
+        // 2. Admin melihat tombol Atur Template & Isi di halaman /sertifikat dan dapat membuka halaman editor
+        $this->actingAs($admin)
+            ->get('/sertifikat')
+            ->assertOk()
+            ->assertSee('Atur Template &amp; Isi', false);
+
+        $this->actingAs($admin)
+            ->get(route('sertifikat.template.index', ['activity_id' => $activity->id]))
+            ->assertOk()
+            ->assertSee('Editor Template &amp; Isi Sertifikat', false)
+            ->assertSee('Live Preview (A4 Landscape)');
+
+        // 3. Validasi batas tanda tangan: 1 ditolak (min 2) & 4 ditolak (max 3)
+        $this->actingAs($admin)
+            ->put(route('sertifikat.template.update', $activity), [
+                'theme' => 'modern',
+                'primary_color' => '#1e3a8a',
+                'accent_color' => '#0ea5e9',
+                'signer_count' => 1,
+                'signers' => [
+                    ['title' => 'Ketua', 'name' => 'Satu'],
+                ],
+                'institution_name' => 'Panitia Pelaksana PKKMB',
+                'title' => 'PIAGAM PENGHARGAAN',
+                'intro_text' => 'Dianugerahkan kepada:',
+                'role_label' => 'PESERTA TERBAIK',
+                'body_text' => 'Isi sertifikat.',
+                'sign_city' => 'Kota Palu',
+            ])
+            ->assertSessionHasErrors(['signer_count', 'signers']);
+
+        $this->actingAs($admin)
+            ->put(route('sertifikat.template.update', $activity), [
+                'theme' => 'modern',
+                'primary_color' => '#1e3a8a',
+                'accent_color' => '#0ea5e9',
+                'signer_count' => 4,
+                'signers' => [
+                    ['title' => 'A', 'name' => '1'],
+                    ['title' => 'B', 'name' => '2'],
+                    ['title' => 'C', 'name' => '3'],
+                    ['title' => 'D', 'name' => '4'],
+                ],
+                'institution_name' => 'Panitia Pelaksana PKKMB',
+                'title' => 'PIAGAM PENGHARGAAN',
+                'intro_text' => 'Dianugerahkan kepada:',
+                'role_label' => 'PESERTA TERBAIK',
+                'body_text' => 'Isi sertifikat.',
+                'sign_city' => 'Kota Palu',
+            ])
+            ->assertSessionHasErrors(['signer_count', 'signers']);
+
+        // 4. Admin menyimpan template kustom dengan 3 tanda tangan (maks 3), QR kanan atas, & gambar
+        $fakeLogo = \Illuminate\Http\UploadedFile::fake()->create('logo.png', 20, 'image/png');
+        $fakeSig1 = \Illuminate\Http\UploadedFile::fake()->create('ttd1.png', 20, 'image/png');
+        $fakeSig2 = \Illuminate\Http\UploadedFile::fake()->create('ttd2.png', 20, 'image/png');
+        $fakeSig3 = \Illuminate\Http\UploadedFile::fake()->create('ttd3.png', 20, 'image/png');
+        $fakeBg = \Illuminate\Http\UploadedFile::fake()->create('bg.png', 50, 'image/png');
+
+        $this->actingAs($admin)
+            ->put(route('sertifikat.template.update', $activity), [
+                'theme' => 'modern',
+                'primary_color' => '#1e3a8a',
+                'accent_color' => '#0ea5e9',
+                'show_logo' => 1,
+                'show_qr' => 1,
+                'signer_count' => 3,
+                'signers' => [
+                    ['title' => 'Rektor', 'name' => 'Prof. Rektor Satu', 'nip' => 'NIP. 197001012000011001'],
+                    ['title' => 'Wakil Rektor III', 'name' => 'Dr. Wakil Dua', 'nip' => 'NIP. 197501012002011002'],
+                    ['title' => 'Ketua Panitia', 'name' => 'Dr. Contoh Nama', 'nip' => 'NIP. 198001012005011001'],
+                ],
+                'institution_name' => 'Panitia Pelaksana PKKMB',
+                'title' => 'PIAGAM PENGHARGAAN',
+                'number_prefix' => 'No. Sertifikat:',
+                'number_pattern' => '{seq}/PAN-PKKMB/{year}',
+                'intro_text' => 'Dianugerahkan kepada:',
+                'role_label' => 'PESERTA TERBAIK',
+                'body_text' => 'Telah menuntaskan ({sesi_hadir}) sebagai {peran} pada {kegiatan} atas nama {nama}.',
+                'sign_city' => 'Kota Palu',
+                'qr_title' => 'Cek Keaslian',
+                'qr_note' => 'Pindai QR ini.',
+                'logo_image' => $fakeLogo,
+                'signature_images' => [$fakeSig1, $fakeSig2, $fakeSig3],
+                'background_image' => $fakeBg,
+            ])
+            ->assertRedirect(route('sertifikat.template.index', ['activity_id' => $activity->id]));
+
+        $template = \App\Models\CertificateTemplate::where('activity_id', $activity->id)->first();
+        $this->assertNotNull($template);
+        $this->assertSame('modern', $template->theme);
+        $this->assertSame(3, $template->signer_count);
+        $this->assertSame('PIAGAM PENGHARGAAN', $template->title);
+        $this->assertNotNull($template->logo_path);
+        $this->assertNotNull($template->background_image_path);
+        $this->assertCount(3, $template->signerSlots(false));
+        $this->assertNotNull($template->signers[0]['image_path']);
+        $this->assertNotNull($template->signers[1]['image_path']);
+        $this->assertNotNull($template->signers[2]['image_path']);
+
+        // 5. Pratinjau penuh menampilkan QR pojok kanan atas & 3 tanda tangan (col-4)
+        $this->actingAs($admin)
+            ->get(route('sertifikat.template.preview', $activity))
+            ->assertOk()
+            ->assertSee('MODE PRATINJAU TEMPLATE')
+            ->assertSee('theme-modern')
+            ->assertSee('cert-qr-corner')
+            ->assertSee('col-4 text-center')
+            ->assertSee('Panitia Pelaksana PKKMB')
+            ->assertSee('PIAGAM PENGHARGAAN')
+            ->assertSee('PESERTA TERBAIK')
+            ->assertSee('Prof. Rektor Satu')
+            ->assertSee('Dr. Wakil Dua')
+            ->assertSee('Dr. Contoh Nama')
+            ->assertSee('NIP. 198001012005011001');
+
+        // 6. Ubah ke 2 tanda tangan -> hanya 2 kolom (col-6) yang dicetak
+        $this->actingAs($admin)
+            ->put(route('sertifikat.template.update', $activity), [
+                'theme' => 'modern',
+                'primary_color' => '#1e3a8a',
+                'accent_color' => '#0ea5e9',
+                'show_logo' => 1,
+                'show_qr' => 1,
+                'signer_count' => 2,
+                'signers' => [
+                    ['title' => 'Wakil Rektor III', 'name' => 'Dr. Wakil Dua', 'nip' => 'NIP. 197501012002011002'],
+                    ['title' => 'Ketua Panitia', 'name' => 'Dr. Contoh Nama', 'nip' => 'NIP. 198001012005011001'],
+                    ['title' => 'Koordinator', 'name' => 'Slot Ketiga Nonaktif', 'nip' => null],
+                ],
+                'institution_name' => 'Panitia Pelaksana PKKMB',
+                'title' => 'PIAGAM PENGHARGAAN',
+                'number_prefix' => 'No. Sertifikat:',
+                'number_pattern' => '{seq}/PAN-PKKMB/{year}',
+                'intro_text' => 'Dianugerahkan kepada:',
+                'role_label' => 'PESERTA TERBAIK',
+                'body_text' => 'Telah menuntaskan ({sesi_hadir}) sebagai {peran} pada {kegiatan} atas nama {nama}.',
+                'sign_city' => 'Kota Palu',
+            ])
+            ->assertRedirect(route('sertifikat.template.index', ['activity_id' => $activity->id]));
+
+        $this->actingAs($admin)
+            ->get(route('sertifikat.template.preview', $activity))
+            ->assertOk()
+            ->assertSee('col-6 text-center')
+            ->assertSee('Dr. Wakil Dua')
+            ->assertSee('Dr. Contoh Nama')
+            ->assertDontSee('Slot Ketiga Nonaktif');
+
+        // 7. Terbitkan sertifikat mahasiswa hadir lengkap -> nomor & isi mengikuti template kustom!
+        $maxSessions = min((int) $activity->max_sessions, 4);
+        for ($s = 1; $s <= $maxSessions; $s++) {
+            Attendance::updateOrCreate(
+                [
+                    'student_id' => $student->id,
+                    'activity_id' => $activity->id,
+                    'attendance_date' => today(),
+                    'session_number' => $s,
+                ],
+                [
+                    'room_id' => $student->room_id,
+                    'status' => Attendance::STATUS_HADIR,
+                    'registered_at' => now(),
+                ]
+            );
+        }
+
+        $this->actingAs($admin)
+            ->get(route('sertifikat.show', [$activity, $student->nim]))
+            ->assertOk()
+            ->assertSee('PIAGAM PENGHARGAAN')
+            ->assertSee('Dianugerahkan kepada:')
+            ->assertSee('PESERTA TERBAIK')
+            ->assertSee('Dr. Contoh Nama')
+            ->assertSee('/PAN-PKKMB/');
+
+        // 6. Reset template ke default -> kembali ke SERTIFIKAT & classic
+        $this->actingAs($admin)
+            ->post(route('sertifikat.template.reset', $activity))
+            ->assertRedirect(route('sertifikat.template.index', ['activity_id' => $activity->id]));
+
+        $this->assertDatabaseMissing('certificate_templates', ['activity_id' => $activity->id]);
+        $this->actingAs($admin)
+            ->get(route('sertifikat.template.preview', $activity))
+            ->assertOk()
+            ->assertSee('theme-classic')
+            ->assertSee('SERTIFIKAT');
+
+        // 8. Input nomor langsung tanpa {seq} (mis. 0001/KMHS-UNTAD/PRESTASI/2026) otomatis berurutan
+        $literalTemplate = new \App\Models\CertificateTemplate([
+            'number_pattern' => '0001/KMHS-UNTAD/PRESTASI/2026',
+        ]);
+        $this->assertSame('0001/KMHS-UNTAD/PRESTASI/2026', $literalTemplate->formatCertificateNumber($activity, 1));
+        $this->assertSame('0002/KMHS-UNTAD/PRESTASI/2026', $literalTemplate->formatCertificateNumber($activity, 2));
+        $this->assertSame('0010/KMHS-UNTAD/PRESTASI/2026', $literalTemplate->formatCertificateNumber($activity, 10));
+
+        $this->actingAs($admin)
+            ->put(route('sertifikat.template.update', $activity), [
+                'theme' => 'classic',
+                'primary_color' => '#123456',
+                'accent_color' => '#c99d3b',
+                'show_logo' => 1,
+                'show_qr' => 1,
+                'signer_count' => 2,
+                'signers' => [
+                    ['title' => 'Wakil Rektor III', 'name' => 'Dr. Wakil'],
+                    ['title' => 'Ketua Panitia', 'name' => 'Ketua'],
+                ],
+                'institution_name' => 'Kemahasiswaan Universitas Tadulako',
+                'title' => 'SERTIFIKAT',
+                'number_prefix' => 'Nomor:',
+                'number_pattern' => '0001/KMHS-UNTAD/PRESTASI/2026',
+                'intro_text' => 'Diberikan kepada:',
+                'role_label' => 'PESERTA',
+                'body_text' => 'Atas partisipasi pada {kegiatan}.',
+                'sign_city' => 'Palu',
+            ])
+            ->assertRedirect(route('sertifikat.template.index', ['activity_id' => $activity->id]));
+
+        $this->actingAs($admin)
+            ->get(route('sertifikat.template.preview', $activity))
+            ->assertOk()
+            ->assertSee('0001/KMHS-UNTAD/PRESTASI/2026');
+
+        // 9. Pastikan sertifikat mahasiswa yang SUDAH terbit ikut berubah di akun mahasiswa (/sertifikat & /cetak)
+        $this->actingAs($student->user)
+            ->get('/sertifikat')
+            ->assertOk()
+            ->assertSee('0001/KMHS-UNTAD/PRESTASI/2026');
+
+        $this->actingAs($student->user)
+            ->get(route('sertifikat.show', [$activity, $student->nim]))
+            ->assertOk()
+            ->assertSee('0001/KMHS-UNTAD/PRESTASI/2026');
+    }
+
+    public function test_per_activity_master_data_controls_participation_reports_certificates_and_attendance(): void
+    {
+        $admin = User::where('username', 'admin')->first();
+        $pkkmb = Activity::active()->first(); // Seeded PKKMB 2025
+        $studentA = Student::where('nim', 'A1112510001')->first(); // Terdaftar di PKKMB
+        $studentB = Student::where('nim', 'F5512510001')->first(); // Terdaftar di PKKMB
+
+        // Buat kegiatan ke-2 (prestasi, 1 sesi) dan aktifkan
+        $pkkmb->update(['is_active' => false]);
+        $prestasi = Activity::create([
+            'name' => 'Prestasi 2026',
+            'slug' => 'prestasi-2026',
+            'start_date' => today()->toDateString(),
+            'end_date' => today()->toDateString(),
+            'max_sessions' => 1,
+            'is_active' => true,
+        ]);
+        AttendanceSession::create([
+            'activity_id' => $prestasi->id,
+            'session_number' => 1,
+            'name' => 'Sesi Utama',
+            'session_date' => today()->toDateString(),
+            'is_open' => true,
+        ]);
+
+        // 1. Import CSV ke kegiatan 'prestasi' HANYA memuat studentA (studentB TIDAK ikut prestasi!)
+        $csv = "nim,nama,no_hp,fakultas,prodi,ruangan\n"
+            . "{$studentA->nim},{$studentA->name},{$studentA->phone},A,Pendidikan Bahasa dan Sastra Indonesia,G1Z1A\n";
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('prestasi.csv', $csv);
+
+        $this->actingAs($admin)
+            ->post(route('master-students.import'), [
+                'activity_id' => $prestasi->id,
+                'file' => $file,
+            ])
+            ->assertRedirect(route('master-students.index', ['activity_id' => $prestasi->id]));
+
+        // Data master PKKMB TIDAK tertimpa / terhapus!
+        $this->assertTrue($studentA->isRegisteredForActivity($pkkmb));
+        $this->assertTrue($studentB->isRegisteredForActivity($pkkmb));
+        $this->assertTrue($studentA->isRegisteredForActivity($prestasi));
+        $this->assertFalse($studentB->isRegisteredForActivity($prestasi));
+
+        // 2. Halaman /data-master menampilkan peserta terpisah sesuai kegiatan dipilih
+        $this->actingAs($admin)
+            ->get(route('master-students.index', ['activity_id' => $prestasi->id]))
+            ->assertOk()
+            ->assertSee($studentA->nim)
+            ->assertDontSee($studentB->nim);
+
+        $this->actingAs($admin)
+            ->get(route('master-students.index', ['activity_id' => $pkkmb->id]))
+            ->assertOk()
+            ->assertSee($studentA->nim)
+            ->assertSee($studentB->nim);
+
+        // 3. studentB (tidak terdaftar di prestasi) ditolak di Registrasi, QR, dan Request Absen
+        $this->actingAs($admin)
+            ->post('/registrasi', ['nim' => $studentB->nim, 'session_number' => 1])
+            ->assertRedirect('/registrasi');
+        $this->assertDatabaseMissing('attendances', [
+            'student_id' => $studentB->id,
+            'activity_id' => $prestasi->id,
+        ]);
+
+        $qrPrestasi = AttendanceQrToken::create([
+            'activity_id' => $prestasi->id,
+            'scope' => 'room',
+            'room_id' => $studentB->room_id,
+            'session_number' => 1,
+            'mode' => Room::MODE_ONLINE,
+            'token' => 'prestasi-only-token-123',
+            'duration_minutes' => 15,
+            'require_gps' => false,
+            'expires_at' => now()->addMinutes(15),
+        ]);
+        $this->actingAs($studentB->user)
+            ->post('/scan-absen', ['token' => $qrPrestasi->token])
+            ->assertRedirect('/scan-absen');
+        $this->assertDatabaseMissing('attendances', [
+            'student_id' => $studentB->id,
+            'activity_id' => $prestasi->id,
+        ]);
+
+        $this->actingAs($studentB->user)
+            ->post('/request-absen', [
+                'request_date' => today()->toDateString(),
+                'session_number' => 1,
+                'type' => AttendanceRequest::TYPE_IZIN,
+                'reason' => 'Izin mengikuti acara keluarga.',
+            ]);
+        $this->assertDatabaseMissing('attendance_requests', [
+            'student_id' => $studentB->id,
+            'activity_id' => $prestasi->id,
+        ]);
+
+        // 4. Dashboard studentB menampilkan status Tidak Terdaftar
+        $this->actingAs($studentB->user)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertSee('Tidak Terdaftar di Prestasi 2026')
+            ->assertDontSee('Absen Mandiri (Scan Barcode)');
+
+        // 5. Laporan 'prestasi' hanya memuat studentA; laporan 'PKKMB' memuat studentA & studentB
+        $this->actingAs($admin)
+            ->get('/laporan?activity_id=' . $prestasi->id)
+            ->assertOk()
+            ->assertSee($studentA->nim)
+            ->assertDontSee($studentB->nim);
+
+        $this->actingAs($admin)
+            ->get('/laporan?activity_id=' . $pkkmb->id)
+            ->assertOk()
+            ->assertSee($studentA->nim)
+            ->assertSee($studentB->nim);
+
+        // 6. Sertifikat 'prestasi' hanya untuk studentA; studentB hanya melihat PKKMB di /sertifikat & ditolak cetak prestasi
+        $this->actingAs($admin)
+            ->get('/sertifikat?activity_id=' . $prestasi->id)
+            ->assertOk()
+            ->assertSee($studentA->nim)
+            ->assertDontSee($studentB->nim);
+
+        $this->actingAs($studentB->user)
+            ->get('/sertifikat')
+            ->assertOk()
+            ->assertSee('PKKMB 2025')
+            ->assertDontSee('Prestasi 2026');
+
+        $this->actingAs($studentB->user)
+            ->get(route('sertifikat.show', [$prestasi, $studentB->nim]))
+            ->assertRedirect(route('sertifikat.index'));
     }
 }

@@ -276,7 +276,10 @@ class DatabaseSeeder extends Seeder
 
         foreach ($masterOnlyStudents as $item) {
             MasterStudent::updateOrCreate(
-                ['nim' => $item['nim']],
+                [
+                    'activity_id' => $activity->id,
+                    'nim' => $item['nim'],
+                ],
                 [
                     'name' => $item['name'],
                     'phone' => $item['phone'],
@@ -339,7 +342,10 @@ class DatabaseSeeder extends Seeder
 
         foreach ($sampleStudents as $item) {
             MasterStudent::updateOrCreate(
-                ['nim' => $item['nim']],
+                [
+                    'activity_id' => $activity->id,
+                    'nim' => $item['nim'],
+                ],
                 [
                     'name' => $item['name'],
                     'phone' => $item['phone'],

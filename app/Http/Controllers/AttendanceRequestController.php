@@ -77,6 +77,14 @@ class AttendanceRequestController extends Controller
             ]);
         }
 
+        if (! $student->isRegisteredForActivity($activeActivity)) {
+            return back()->with('swal', [
+                'title' => 'Tidak Terdaftar di Kegiatan!',
+                'text' => "Anda tidak terdaftar pada data master kegiatan {$activeActivity->name}.",
+                'icon' => 'error',
+            ]);
+        }
+
         $maxSessions = min((int) $activeActivity->max_sessions, AttendanceSession::MAX_SESSIONS_LIMIT);
 
         $validated = $request->validate([

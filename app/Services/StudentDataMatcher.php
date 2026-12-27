@@ -50,10 +50,14 @@ class StudentDataMatcher
      *     notes: string
      * }
      */
-    public function match(string $nim, string $name, ?string $phone): array
+    public function match(string $nim, string $name, ?string $phone, ?int $activityId = null): array
     {
         $normalizedNim = $this->normalizeNim($nim);
-        $master = MasterStudent::where('nim', $normalizedNim)->first();
+        $targetActivityId = $activityId ?? Activity::active()->latest('id')->value('id');
+
+        $master = MasterStudent::where('nim', $normalizedNim)
+            ->when($targetActivityId, fn ($q) => $q->where('activity_id', $targetActivityId))
+            ->first();
 
         if (! $master) {
             return [
@@ -61,7 +65,9 @@ class StudentDataMatcher
                 'status' => 'not_found',
                 'master' => null,
                 'mismatched_fields' => ['nim'],
-                'notes' => 'NIM tidak ditemukan pada data master resmi mahasiswa.',
+                'notes' => $targetActivityId
+                    ? 'NIM tidak ditemukan pada data master resmi kegiatan ini.'
+                    : 'NIM tidak ditemukan pada data master resmi mahasiswa.',
             ];
         }
 
@@ -99,9 +105,10 @@ class StudentDataMatcher
     /**
      * Terapkan hasil matching ke model Student (dan sinkronkan penempatan ruangan/fakultas/prodi bila cocok).
      */
-    public function verifyAndSyncStudent(Student $student): array
+    public function verifyAndSyncStudent(Student $student, ?int $activityId = null): array
     {
-        $result = $this->match($student->nim, $student->name, $student->phone);
+        $targetActivityId = $activityId ?? Activity::active()->latest('id')->value('id');
+        $result = $this->match($student->nim, $student->name, $student->phone, $targetActivityId);
 
         $update = [
             'is_verified' => $result['matched'],

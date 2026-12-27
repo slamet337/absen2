@@ -7,6 +7,7 @@ use App\Models\Attendance;
 use App\Models\AttendanceSession;
 use App\Models\Faculty;
 use App\Models\Location;
+use App\Models\MasterStudent;
 use App\Models\Room;
 use App\Models\Student;
 use App\Models\StudyProgram;
@@ -165,9 +166,15 @@ class ReportController extends Controller
         $filterDate = trim((string) $request->query('date', ''));
         $searchQuery = trim((string) $request->query('q', ''));
 
-        // Query mahasiswa sesuai scope ruangan & filter
+        // Query mahasiswa sesuai data master kegiatan terpilih, scope ruangan & filter
         $studentsQuery = Student::with(['faculty', 'studyProgram', 'room.location'])
             ->orderBy('nim');
+
+        if ($selectedActivity) {
+            $registeredNims = MasterStudent::where('activity_id', $selectedActivity->id)
+                ->pluck('nim');
+            $studentsQuery->whereIn('nim', $registeredNims);
+        }
 
         if ($isPetugas) {
             $studentsQuery->where('room_id', $user->room_id ?? 0);

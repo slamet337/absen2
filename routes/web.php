@@ -6,6 +6,7 @@ use App\Http\Controllers\AttendanceRequestController;
 use App\Http\Controllers\AttendanceSessionController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CertificateController;
+use App\Http\Controllers\CertificateTemplateController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\LocationController;
@@ -131,5 +132,11 @@ Route::middleware('auth')->group(function () {
         Route::put('/management-user/{user}', [UserManagementController::class, 'update'])->name('users.update');
         Route::patch('/management-user/{user}/toggle-status', [UserManagementController::class, 'toggleStatus'])->name('users.toggle-status');
         Route::delete('/management-user/{user}', [UserManagementController::class, 'destroy'])->name('users.destroy');
+
+        // Template & Isi Sertifikat Dinamis (Per Kegiatan)
+        Route::get('/sertifikat/template', [CertificateTemplateController::class, 'index'])->name('sertifikat.template.index');
+        Route::put('/sertifikat/template/{activity}', [CertificateTemplateController::class, 'update'])->name('sertifikat.template.update');
+        Route::post('/sertifikat/template/{activity}/reset', [CertificateTemplateController::class, 'reset'])->name('sertifikat.template.reset');
+        Route::get('/sertifikat/template/{activity}/preview', [CertificateTemplateController::class, 'preview'])->name('sertifikat.template.preview');
     });
 });
